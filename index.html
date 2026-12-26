@@ -1,0 +1,156 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>SmartExcel Toolkit</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1050px;padding:4%;background:#f2f5f7;color:#142f41;font:16px/1.5 system-ui}
+section,article{background:white;border:1px solid #dce4ea;border-radius:18px;padding:20px;margin:12px 0;min-width:0}
+article{background:#13374a;color:#fff}strong,output{display:block;font-size:1.45rem;font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+h1,h2,p{margin:0 0 10px}small{color:#08766b;font-weight:bold;letter-spacing:2px}
+button,input,select{font:inherit;padding:9px;border:1px solid #ccd8df;border-radius:9px;max-width:100%;margin:5px 0}
+button{background:#067665;color:white;padding:10px 16px;cursor:pointer}button:disabled{opacity:.45}
+table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:7px;border-bottom:1px solid #dae5eb;white-space:nowrap}
+output{color:#067665;font-size:1.1rem;margin-top:10px}label{display:block}label input[type=number]{width:100%}
+</style>
+<small>SMARTEXCEL / OFFLINE TOOLKIT</small><h1>Cash flow dashboard</h1>
+<p>Choose a UTF-8 CSV with a header row. Use positive amounts for income and negative amounts for expenses. Files stay on this device.</p>
+<section><input type=file id=file accept=".csv"> <button id=demo>Try sample</button>
+<label>Amount column <select id=column></select></label>
+<label><input type=checkbox id=dedup> Remove identical rows after trimming spaces</label>
+<div id=status role=status></div></section>
+<div class=grid><article>Income<strong id=income>—</strong></article><article>Expenses<strong id=expense>—</strong></article><article>Net cash flow<strong id=net>—</strong></article></div>
+<section><h2>Preview · first 10 rows</h2><div style="overflow:auto"><table id=preview></table></div>
+<button id=save disabled>Download Excel report</button> <span id=count></span></section>
+<div class=grid>
+<section><h2>GST calculator</h2><label>Amount (₹)<input id=base type=number value=1000></label>
+<label>GST rate (%)<input id=tax type=number value=18></label>
+<select aria-label="Tax treatment" id=mode><option>Add GST</option><option>GST included</option></select><output id=gst></output></section>
+<section><h2>Monthly EMI</h2><label>Principal (₹)<input type=number id=loan value=100000></label>
+<label>Annual rate (%)<input type=number id=rate value=12></label>
+<label>Months<input type=number id=months value=12></label><output id=emi></output></section></div>
+<p>Estimates only. EMI assumes a fixed rate, monthly payments and no fees.</p>
+<script>
+const $=id=>document.getElementById(id)
+const money=n=>n.toLocaleString('en-IN',{style:'currency',currency:'INR'})
+function calculate(){
+ const [a,t,p,r,n]=['base','tax','loan','rate','months'].map(k=>$(k).valueAsNumber)
+ const b=$('mode').selectedIndex?a/(1+t/100):a, i=r/1200
+ $('gst').textContent=a>=0&&t>=0&&isFinite(b*(1+t/100))?
+ 'Base '+money(b)+' · GST '+money(b*t/100)+' · Total '+money(b*(1+t/100)):'Check amount and rate'
+ const m=i?p*i/(-Math.expm1(-n*Math.log1p(i))):p/n
+ $('emi').textContent=p>0&&r>=0&&Number.isInteger(n)&&n>0&&isFinite(m)?
+ money(m)+' / month · Interest '+money(Math.max(0,m*n-p)):'Check loan details'
+}
+document.oninput=calculate
+calculate()
+function parseCSV(s){
+ let rows=[],row=[],v='',quoted=false
+ for(let i=0;i<=s.length;i++){
+  let c=s[i]
+  if(quoted){
+   if(c===undefined)throw Error('Unclosed quote')
+   if(c==='"'&&s[i+1]==='"'){v+=c;i++}
+   else if(c==='"')quoted=false
+   else v+=c
+  }else if(c==='"'&&!v)quoted=true
+  else if(c===','||c==='\n'||c==='\r'||c===undefined){
+   row.push(v.trim());v=''
+   if(c!==','){if(row.some(Boolean))rows.push(row);row=[]}
+  }else v+=c
+ }
+ if(rows.length<2||rows.length>50001||rows[0].length>100||rows.some(r=>r.length!==rows[0].length||r.some(x=>x.length>32767)))
+ throw Error('Check column counts and limits (50,000 data rows, 100 columns, 32,767 characters per cell).')
+ return rows
+}
+let header,data,report
+function load(s){
+ $('column').replaceChildren()
+ try{
+  ;[header,...data]=parseCSV(s)
+  header.forEach((x,i)=>$('column').add(new Option(x||'Column '+(i+1),i)))
+  $('column').value=Math.max(0,header.findIndex(x=>/^amount$/i.test(x)))
+  render()
+ }catch(e){
+ data=null;$('status').textContent=e.message;$('save').disabled=true
+ $('preview').replaceChildren();$('count').textContent=''
+ for(let k of ['income','expense','net'])$(k).textContent='—'
+ }
+}
+function render(){
+ if(!data)return
+ const seen=new Set(), j=+$('column').value
+ let plus=0,minus=0,bad=0
+ const rows=data.filter(r=>{
+  const k=JSON.stringify(r),duplicate=seen.has(k)
+  seen.add(k);return !duplicate||!$('dedup').checked
+ }).map(r=>{
+  const x=r[j]
+  if(!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(x)){bad++;return r}
+  const v=Math.round(Number(x.replaceAll(',',''))*100)
+  if(!Number.isSafeInteger(v)){bad++;return r}
+  if(v>=0)plus+=v;else minus-=v
+  const copy=r.slice();copy[j]=v/100;return copy
+ })
+ $('status').textContent=(data.length-seen.size)+' duplicate rows found · '+bad+' invalid amounts excluded from totals'
+ $('income').textContent=money(plus/100);$('expense').textContent=money(minus/100);$('net').textContent=money((plus-minus)/100)
+ $('count').textContent=rows.length+' rows'
+ $('preview').replaceChildren()
+ for(const r of [header,...rows.slice(0,10)]){
+  const tr=$('preview').insertRow()
+  for(const x of r)tr.insertCell().textContent=x
+ }
+ report=[[header,...rows],[['Metric','Value'],['Amount column',header[j]],['Rows',rows.length],['Duplicates removed',data.length-rows.length],['Invalid amounts',bad],['Income',plus/100],['Expenses',minus/100],['Net',(plus-minus)/100]]]
+ $('save').disabled=false
+}
+$('column').onchange=$('dedup').onchange=render
+$('demo').onclick=()=>{$('file').value='';load('Date,Category,Amount\n2026-12-01,Design,12000\n2026-12-02, Rent ,-4000\n2026-12-03,Printing,-650\n2026-12-03,Printing,-650\n2026-12-05,Tutoring,3500')}
+$('file').onchange=async e=>{
+ const f=e.target.files[0]
+ if(!f)return
+ if(f.size>2000000){load('');$('status').textContent='Choose a CSV under 2 MB';return}
+ load(await f.text())
+}
+</script><script>
+// Minimal uncompressed ZIP for the workbook parts.
+function archive(files){
+ const enc=new TextEncoder(),parts=[],directory=[]
+ const u16=n=>new Uint8Array([n,n>>>8])
+ const u32=n=>new Uint8Array([n,n>>>8,n>>>16,n>>>24])
+ let offset=0
+ for(const [name,xml] of Object.entries(files)){
+  const bytes=enc.encode(xml),path=enc.encode(name)
+  let crc=-1
+  for(const x of bytes){
+   crc^=x
+   for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)
+  }
+  const common=[u16(20),u16(0),u16(0),u16(0),u16(33),u32(~crc),u32(bytes.length),u32(bytes.length),u16(path.length),u16(0)]
+  parts.push(u32(0x04034b50),...common,path,bytes)
+  directory.push(u32(0x02014b50),u16(20),...common,u16(0),u16(0),u16(0),u32(0),u32(offset),path)
+  offset+=30+path.length+bytes.length
+ }
+ const count=u16(Object.keys(files).length),dir=new Blob(directory)
+ return new Blob([...parts,dir,u32(0x06054b50),u32(0),count,count,u32(dir.size),u32(offset),u16(0)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+}
+function workbook(sheets){
+ const ns='http://schemas.openxmlformats.org/',main=ns+'spreadsheetml/2006/main',rel=ns+'officeDocument/2006/relationships'
+ const type='application/vnd.openxmlformats-officedocument.spreadsheetml.'
+ const links=items=>'<Relationships xmlns="'+ns+'package/2006/relationships">'+items.map(([kind,path],i)=>'<Relationship Id="r'+i+'" Type="'+rel+'/'+kind+'" Target="'+path+'"/>').join('')+'</Relationships>'
+ const files={
+ '[Content_Types].xml':'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="'+type+'worksheet+xml"/><Override PartName="/xl/workbook.xml" ContentType="'+type+'sheet.main+xml"/></Types>',
+ '_rels/.rels':links([['officeDocument','xl/workbook.xml']]),
+ 'xl/workbook.xml':'<workbook xmlns="'+main+'" xmlns:r="'+rel+'"><sheets><sheet name="Data" sheetId="1" r:id="r0"/><sheet name="Summary" sheetId="2" r:id="r1"/></sheets></workbook>',
+ 'xl/_rels/workbook.xml.rels':links([['worksheet','worksheets/data.xml'],['worksheet','worksheets/summary.xml']])
+ }
+ const escape=x=>x.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g,'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+ const cell=x=>typeof x==='number'?'<c><v>'+x+'</v></c>':'<c t="inlineStr"><is><t>'+escape(x)+'</t></is></c>'
+ sheets.forEach((rows,i)=>{
+  files['xl/worksheets/'+(i?'summary':'data')+'.xml']='<worksheet xmlns="'+main+'"><cols><col min="1" max="100" width="24" customWidth="1"/></cols><sheetData>'+rows.map(r=>'<row>'+r.map(cell).join('')+'</row>').join('')+'</sheetData></worksheet>'
+ })
+ return archive(files)
+}
+$('save').onclick=()=>{
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(workbook(report));a.download='SmartExcel.xlsx';a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+</script></html>
